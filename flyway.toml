@@ -1,0 +1,13 @@
+# Налаштування Flyway (OSS 11). Пароль не зберігається в репозиторії: змінна середовища FLYWAY_PASSWORD.
+[environments.default]
+url = "jdbc:postgresql://localhost:5432/college_migr"
+user = "anastasiia"
+
+[flyway]
+environment = "default"
+locations = ["filesystem:migrations"]
+
+# Блокування від паралельних запусків Flyway — сесійне (advisory lock), а не всередині транзакції.
+# Інакше власна відкрита транзакція Flyway блокує CREATE INDEX CONCURRENTLY у V5 (він чекає завершення всіх транзакцій).
+[flyway.postgresql]
+transactional.lock = false

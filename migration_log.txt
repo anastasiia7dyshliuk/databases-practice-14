@@ -1,0 +1,282 @@
+
+======================================================================
+0. Чиста база college_migr
+======================================================================
+$ flyway info
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Schema history table "public"."flyway_schema_history" does not exist yet
+Schema version: << Empty Schema >>
++-----------+---------+----------------+------+--------------+---------+----------+
+| Category  | Version | Description    | Type | Installed On | State   | Undoable |
++-----------+---------+----------------+------+--------------+---------+----------+
+| Versioned | 1       | init           | SQL  |              | Pending | No       |
+| Versioned | 2       | add teacher id | SQL  |              | Pending | No       |
+| Versioned | 3       | drop status    | SQL  |              | Pending | No       |
++-----------+---------+----------------+------+--------------+---------+----------+
+
+
+======================================================================
+1. V1__init — початковий стан (таблиці з практичної №8)
+======================================================================
+$ flyway migrate -target=1
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Schema history table "public"."flyway_schema_history" does not exist yet
+Successfully validated 3 migrations (execution time 00:00.019s)
+Creating Schema History table "public"."flyway_schema_history" ...
+Current version of schema "public": << Empty Schema >>
+Migrating schema "public" to version "1 - init"
+Successfully applied 1 migration to schema "public", now at version v1 (execution time 00:00.030s)
+
+$ psql: SELECT table_schema, count(*) AS tables FROM information_schema.tables WHERE table_schema IN ('college','library') GROUP BY 1 ORDER BY 1
+ table_schema | tables 
+--------------+--------
+ college      |      4
+ library      |      8
+(2 rows)
+
+-- наповнення даними, які вже є в робочій базі (seed_existing_data.sql)
+OK
+
+======================================================================
+2. V2__add_teacher_id — обов'язковий teacher_id у courses
+======================================================================
+$ flyway migrate -target=2
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 3 migrations (execution time 00:00.022s)
+Current version of schema "public": 1
+Migrating schema "public" to version "2 - add teacher id"
+Successfully applied 1 migration to schema "public", now at version v2 (execution time 00:00.013s)
+
+$ psql: \d college.courses
+                                   Table "college.courses"
+    Column     |         Type          | Collation | Nullable |           Default            
+---------------+-----------------------+-----------+----------+------------------------------
+ course_id     | integer               |           | not null | generated always as identity
+ department_id | integer               |           | not null | 
+ code          | character varying(10) |           | not null | 
+ title         | text                  |           | not null | 
+ credits       | smallint              |           | not null | 
+ tuition_fee   | numeric(10,2)         |           | not null | 0
+ teacher_id    | integer               |           | not null | 
+Indexes:
+    "pk_courses" PRIMARY KEY, btree (course_id)
+    "ix_courses_teacher" btree (teacher_id)
+    "uq_courses_code" UNIQUE CONSTRAINT, btree (code)
+Check constraints:
+    "chk_courses_credits" CHECK (credits >= 1 AND credits <= 30)
+    "chk_courses_fee" CHECK (tuition_fee >= 0::numeric)
+Foreign-key constraints:
+    "fk_courses_department" FOREIGN KEY (department_id) REFERENCES college.departments(department_id) ON DELETE RESTRICT
+    "fk_courses_teacher" FOREIGN KEY (teacher_id) REFERENCES college.teachers(teacher_id) ON DELETE RESTRICT
+Referenced by:
+    TABLE "college.enrollments" CONSTRAINT "fk_enrollments_course" FOREIGN KEY (course_id) REFERENCES college.courses(course_id) ON DELETE RESTRICT
+
+$ psql: SELECT c.code, c.department_id, c.teacher_id, t.full_name FROM college.courses c JOIN college.teachers t USING (teacher_id) ORDER BY c.code
+ code | department_id | teacher_id |   full_name   
+------+---------------+------------+---------------
+ DB   |             1 |          1 | Не призначено
+ PHYS |             2 |          2 | Не призначено
+ WEB  |             1 |          1 | Не призначено
+(3 rows)
+
+-- новий курс без викладача тепер відхиляється:
+ERROR:  null value in column "teacher_id" of relation "courses" violates not-null constraint
+DETAIL:  Failing row contains (4, 1, OS, Операційні системи, 5, 0.00, null).
+
+======================================================================
+3. V3__drop_status — видалення library.reader.status
+======================================================================
+-- до V3: ручний статус і фактичний стан розходяться (R-000003 штраф сплатила, але заблокована)
+$ psql: SELECT card_no, status FROM library.reader ORDER BY 1
+ card_no  |    status    
+----------+--------------
+ R-000001 | активний
+ R-000002 | заблокований
+ R-000003 | заблокований
+(3 rows)
+
+$ flyway migrate
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 3 migrations (execution time 00:00.023s)
+Current version of schema "public": 2
+Migrating schema "public" to version "3 - drop status"
+Successfully applied 1 migration to schema "public", now at version v3 (execution time 00:00.007s)
+
+$ psql: SELECT column_name FROM information_schema.columns WHERE table_schema = 'library' AND table_name = 'reader' ORDER BY ordinal_position
+  column_name  
+---------------
+ card_no
+ full_name
+ category
+ group_or_dept
+ phone
+ email
+ registered_on
+(7 rows)
+
+$ psql: SELECT * FROM library.reader_state ORDER BY 1
+ card_no  |    status    
+----------+--------------
+ R-000001 | активний
+ R-000002 | заблокований
+ R-000003 | активний
+(3 rows)
+
+$ psql: SELECT * FROM library.reader_status_backup ORDER BY 1
+ card_no  |    status    
+----------+--------------
+ R-000001 | активний
+ R-000002 | заблокований
+ R-000003 | заблокований
+(3 rows)
+
+
+======================================================================
+4. Повторне застосування: виконані версії пропускаються
+======================================================================
+$ flyway migrate
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 3 migrations (execution time 00:00.023s)
+Current version of schema "public": 3
+Schema "public" is up to date. No migration necessary.
+
+$ flyway info
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Schema version: 3
++-----------+---------+----------------+------+---------------------+---------+----------+
+| Category  | Version | Description    | Type | Installed On        | State   | Undoable |
++-----------+---------+----------------+------+---------------------+---------+----------+
+| Versioned | 1       | init           | SQL  | 2026-12-10 14:02:24 | Success | No       |
+| Versioned | 2       | add teacher id | SQL  | 2026-12-10 14:02:25 | Success | No       |
+| Versioned | 3       | drop status    | SQL  | 2026-12-10 14:02:26 | Success | No       |
++-----------+---------+----------------+------+---------------------+---------+----------+
+
+$ psql: SELECT installed_rank, version, description, script, checksum, success FROM flyway_schema_history ORDER BY installed_rank
+ installed_rank | version |  description   |         script         |  checksum   | success 
+----------------+---------+----------------+------------------------+-------------+---------
+              1 | 1       | init           | V1__init.sql           | -1970603322 | t
+              2 | 2       | add teacher id | V2__add_teacher_id.sql | -1432054913 | t
+              3 | 3       | drop status    | V3__drop_status.sql    |   691976446 | t
+(3 rows)
+
+
+======================================================================
+5. Змінений файл уже застосованої міграції розпізнається за контрольною сумою
+======================================================================
+$ flyway validate -locations=filesystem:/tmp/changed-migrations.JXDp
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Validate failed: Migrations have failed validation
+Migration checksum mismatch for migration version 2
+-> Applied to database : -1432054913
+-> Resolved locally    : -778709071
+Either revert the changes to the migration, or run repair to update the schema history.
+Need more flexibility with validation rules? Learn more: https://rd.gt/3AbJUZE
+
+
+======================================================================
+6. Зворотний крок для V3 (undo/U3__drop_status.sql) і повторне застосування V3
+======================================================================
+undo V3: OK
+$ psql: SELECT card_no, status FROM library.reader ORDER BY 1
+ card_no  |    status    
+----------+--------------
+ R-000001 | активний
+ R-000002 | заблокований
+ R-000003 | заблокований
+(3 rows)
+
+$ flyway info
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Schema version: 2
++-----------+---------+----------------+------+---------------------+---------+----------+
+| Category  | Version | Description    | Type | Installed On        | State   | Undoable |
++-----------+---------+----------------+------+---------------------+---------+----------+
+| Versioned | 1       | init           | SQL  | 2026-12-10 14:02:24 | Success | No       |
+| Versioned | 2       | add teacher id | SQL  | 2026-12-10 14:02:25 | Success | No       |
+| Versioned | 3       | drop status    | SQL  |                     | Pending | No       |
++-----------+---------+----------------+------+---------------------+---------+----------+
+
+$ flyway migrate
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 3 migrations (execution time 00:00.022s)
+Current version of schema "public": 2
+Migrating schema "public" to version "3 - drop status"
+Successfully applied 1 migration to schema "public", now at version v3 (execution time 00:00.010s)
+
+$ flyway info
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Schema version: 3
++-----------+---------+----------------+------+---------------------+---------+----------+
+| Category  | Version | Description    | Type | Installed On        | State   | Undoable |
++-----------+---------+----------------+------+---------------------+---------+----------+
+| Versioned | 1       | init           | SQL  | 2026-12-10 14:02:24 | Success | No       |
+| Versioned | 2       | add teacher id | SQL  | 2026-12-10 14:02:25 | Success | No       |
+| Versioned | 3       | drop status    | SQL  | 2026-12-10 14:02:32 | Success | No       |
++-----------+---------+----------------+------+---------------------+---------+----------+
+
+
+======================================================================
+7. Зміна, яку не можна виконати однією атомарною міграцією
+======================================================================
+-- 7а. Усе в одному файлі (step6/bad/V4__graded_by_all_in_one.sql):
+$ flyway migrate -locations=filesystem:migrations,filesystem:step6/bad
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 4 migrations (execution time 00:00.032s)
+Current version of schema "public": 3
+Detected both transactional and non-transactional statements within the same migration (even though mixed is false). Offending statement found at line 7: CREATE INDEX CONCURRENTLY ix_enrollments_graded_by ON college.enrollments (graded_by) [non-transactional]
+
+$ psql: SELECT column_name FROM information_schema.columns WHERE table_schema = 'college' AND table_name = 'enrollments' AND column_name = 'graded_by'
+ column_name 
+-------------
+(0 rows)
+
+-- 7б. Розбиття на кроки expand → backfill → index → contract:
+$ flyway migrate -locations=filesystem:migrations,filesystem:step6/migrations -target=4
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 6 migrations (execution time 00:00.044s)
+Current version of schema "public": 3
+Migrating schema "public" to version "4 - graded by expand"
+Successfully applied 1 migration to schema "public", now at version v4 (execution time 00:00.011s)
+
+$ psql -f step6/backfill_graded_by.sql
+psql:step6/backfill_graded_by.sql:18: NOTICE:  заповнено пакет: 4 рядків
+psql:step6/backfill_graded_by.sql:18: NOTICE:  заповнено пакет: 0 рядків
+$ flyway migrate -locations=filesystem:migrations,filesystem:step6/migrations
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Successfully validated 6 migrations (execution time 00:00.023s)
+Current version of schema "public": 4
+Migrating schema "public" to version "5 - graded by index" [non-transactional]
+Migrating schema "public" to version "6 - graded by contract"
+Successfully applied 2 migrations to schema "public", now at version v6 (execution time 00:00.016s)
+
+$ psql: \d college.enrollments
+                      Table "college.enrollments"
+   Column    |       Type        | Collation | Nullable |   Default    
+-------------+-------------------+-----------+----------+--------------
+ student_id  | integer           |           | not null | 
+ course_id   | integer           |           | not null | 
+ enrolled_on | date              |           | not null | CURRENT_DATE
+ grade       | college.grade_100 |           |          | 
+ graded_by   | integer           |           | not null | 
+Indexes:
+    "pk_enrollments" PRIMARY KEY, btree (student_id, course_id)
+    "ix_enrollments_graded_by" btree (graded_by)
+Foreign-key constraints:
+    "fk_enrollments_course" FOREIGN KEY (course_id) REFERENCES college.courses(course_id) ON DELETE RESTRICT
+    "fk_enrollments_graded_by" FOREIGN KEY (graded_by) REFERENCES college.teachers(teacher_id)
+    "fk_enrollments_student" FOREIGN KEY (student_id) REFERENCES college.students(student_id) ON DELETE CASCADE
+
+$ flyway info -locations=filesystem:migrations,filesystem:step6/migrations
+Database: jdbc:postgresql://localhost:5432/college_migr (PostgreSQL 16.15)
+Schema version: 6
++-----------+---------+--------------------+------+---------------------+---------+----------+
+| Category  | Version | Description        | Type | Installed On        | State   | Undoable |
++-----------+---------+--------------------+------+---------------------+---------+----------+
+| Versioned | 1       | init               | SQL  | 2026-12-10 14:02:24 | Success | No       |
+| Versioned | 2       | add teacher id     | SQL  | 2026-12-10 14:02:25 | Success | No       |
+| Versioned | 3       | drop status        | SQL  | 2026-12-10 14:02:32 | Success | No       |
+| Versioned | 4       | graded by expand   | SQL  | 2026-12-10 14:02:35 | Success | No       |
+| Versioned | 5       | graded by index    | SQL  | 2026-12-10 14:02:37 | Success | No       |
+| Versioned | 6       | graded by contract | SQL  | 2026-12-10 14:02:37 | Success | No       |
++-----------+---------+--------------------+------+---------------------+---------+----------+
+
